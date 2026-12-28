@@ -65,8 +65,9 @@ export function indexedPoolBlocks(records) {
   });
 }
 function storeBlock(block) {
+  // Match the partial active_height index when retiring a competing block.
   db()
-    .prepare('UPDATE blocks SET active=0 WHERE height=? AND id<>?')
+    .prepare('UPDATE blocks SET active=0 WHERE active=1 AND height=? AND id<>?')
     .run(Number(block.height), block.id);
   db()
     .prepare('INSERT OR REPLACE INTO blocks VALUES(?,?,?,?,1)')
