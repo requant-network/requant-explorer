@@ -121,12 +121,15 @@ test('backfill enables full history, block pagination and a shared snapshot acro
     );
     const b = await getBlock('1', 80);
     assert.equal(b.transactions.length, 40);
+    for (const tx of b.transactions)
+      assert.equal(tx.indexCoverage, b.transactions[0].indexCoverage);
     assert.equal(b.nextOffset, 120);
     assert.equal((await getBlock('1', 120)).transactions.length, 1);
     await assert.rejects(getBlock('1', -1), /Invalid transaction page/);
     const pending = await getTransactions({ kind: 'pending' });
     assert.equal(pending.entries.length, 1);
     assert.equal(pending.entries[0].height, null);
+    assert.equal(pending.entries[0].indexCoverage, pending.coverage);
     await assert.rejects(
       getTransactions({ kind: 'pending', from: '2026-11-05' }),
       /no block date/
@@ -135,6 +138,10 @@ test('backfill enables full history, block pagination and a shared snapshot acro
     const other = await import('../src/chain.mjs?separate-bundle');
     const [first, shared] = await Promise.all([overview(), other.overview()]);
     assert.equal(first.observedAt, shared.observedAt);
+    assert.equal(first.indexCoverage.complete, true);
+    assert.ok(first.transactions.length > 1);
+    for (const tx of first.transactions)
+      assert.equal(tx.indexCoverage, first.indexCoverage);
     assert.equal(infoCalls, 2, 'one refresh owns both callers');
     const chart = await metrics('24h');
     assert.equal(chart.fees[0].value, '120');

@@ -65,8 +65,9 @@ export function indexedPoolBlocks(records) {
   });
 }
 function storeBlock(block) {
+  // Match the partial active_height index when retiring a competing block.
   db()
-    .prepare('UPDATE blocks SET active=0 WHERE height=? AND id<>?')
+    .prepare('UPDATE blocks SET active=0 WHERE active=1 AND height=? AND id<>?')
     .run(Number(block.height), block.id);
   db()
     .prepare('INSERT OR REPLACE INTO blocks VALUES(?,?,?,?,1)')
@@ -253,6 +254,7 @@ async function update() {
     .slice(0, 8)
     .flatMap((b) => b.txids.slice(0, 4))
     .slice(0, 8);
+  const indexCoverage = coverage(db(), height);
   const transactions = [];
   for (let i = 0; i < latestIds.length; i += 4)
     transactions.push(
@@ -260,6 +262,7 @@ async function update() {
         latestIds.slice(i, i + 4).map((id) =>
           getTransaction(id, {
             info,
+            indexCoverage,
             block: blocks.find((b) => b.txids.includes(id)),
           })
         )
@@ -308,7 +311,7 @@ async function update() {
         : null,
     epoch: Math.floor(height / 1440),
     epochRemaining: 1440 - (height % 1440),
-    indexCoverage: coverage(db(), height),
+    indexCoverage,
     latestBlockTime: Number(blocks[0].time),
     blocks: blocks.slice(0, 10).map(blockSummary),
     transactions,
@@ -402,15 +405,17 @@ export async function getBlock(key, offset = 0) {
   if (info.network !== 'test')
     throw new RpcError('The connected node is not on Requant testnet.');
   const transactions = [];
-  if (active)
+  if (active && offset < block.txids.length) {
+    const indexCoverage = coverage(db(), Number(info.height));
     for (let i = offset; i < Math.min(block.txids.length, offset + 40); i += 4)
       transactions.push(
         ...(await Promise.all(
           block.txids
             .slice(i, Math.min(i + 4, offset + 40))
-            .map((id) => getTransaction(id, { info, block }))
+            .map((id) => getTransaction(id, { info, block, indexCoverage }))
         ))
       );
+  }
   const coinbase =
     active && block.txids.length
       ? offset === 0
@@ -472,7 +477,8 @@ export async function getTransaction(id, context = null) {
     throw new RpcError('The connected node is not on Requant testnet.');
   if (!context) await reconcileTip(info);
   const tx = await rpc('gettx', [id.toLowerCase()]);
-  const progress = coverage(db(), Number(info.height));
+  const progress =
+    context?.indexCoverage ?? coverage(db(), Number(info.height));
   const block =
     tx.height === null
       ? null
@@ -607,13 +613,14 @@ export async function getTransactions(params = {}) {
     const ids = all
       .filter((id) => !params.after || id > params.after)
       .slice(0, 51);
+    const indexCoverage = coverage(db(), Number(info.height));
     const entries = [];
     for (let i = 0; i < Math.min(ids.length, 50); i += 4)
       entries.push(
         ...(await Promise.all(
           ids.slice(i, Math.min(i + 4, 50)).map(async (id) => {
             try {
-              const tx = await getTransaction(id, { info });
+              const tx = await getTransaction(id, { info, indexCoverage });
               return tx.height === null ? tx : null;
             } catch (error) {
               if (error.kind === 'not-found') return null;
@@ -627,7 +634,7 @@ export async function getTransactions(params = {}) {
       next: null,
       nextAfter: ids.length > 50 ? ids[49] : null,
       pendingTotal: all.length,
-      coverage: coverage(db(), Number(info.height)),
+      coverage: indexCoverage,
       observedAt: Date.now(),
     };
   }
